@@ -43,7 +43,7 @@ export class Game {
       holeRevealed: false,
       phase: offered ? 'insurance' : 'player',
       initialBet: bet,
-      insurance: { offered, taken: false, bet: 0, net: 0 },
+      insurance: { offered, taken: false, evenMoney: false, bet: 0, net: 0 },
       net: 0,
     });
     // Insurance is decided BEFORE the dealer peeks; resolveInsurance() then continues with _peek().
@@ -53,8 +53,11 @@ export class Game {
 
   /**
    * Settle the insurance decision (phase 'insurance' only), then continue with the peek.
-   * Insurance costs initialBet/2 and pays 2:1 if the dealer has blackjack. With a player blackjack
-   * this is "even money": at 3:2 it nets exactly +1x the bet whatever the dealer holds.
+   * Insurance costs initialBet/2 and pays 2:1 if the dealer has blackjack.
+   * With a player blackjack, taking it is EVEN MONEY: the round ends and nets exactly +1x the initial bet
+   * whatever the hole card and whatever bjPayout is (casinos pay even money 1:1, also at 6:5).
+   * Accounting: the hand settles normally (push / blackjack) and insurance.net = initialBet - hand.net,
+   * so at 3:2 this is identical to insuring (+2 x stake or -stake); at 6:5 the no-dealer-BJ case is -0.2x.
    */
   resolveInsurance(take) {
     const r = this.round;
@@ -63,10 +66,15 @@ export class Game {
     ins.taken = !!take;
     if (ins.taken) {
       ins.bet = r.initialBet / 2;
-      ins.net = isBlackjack(r.dealer) ? 2 * ins.bet : -ins.bet;
+      ins.evenMoney = isBlackjack(r.hands[0].cards);
+      if (!ins.evenMoney) ins.net = isBlackjack(r.dealer) ? 2 * ins.bet : -ins.bet;
     }
     r.phase = 'player';
-    this._peek();
+    this._peek(); // a player blackjack always ends the round here
+    if (ins.evenMoney) {
+      ins.net = r.initialBet - r.hands[0].net;
+      r.net = r.initialBet;
+    }
     return r;
   }
 

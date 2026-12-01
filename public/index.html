@@ -4,21 +4,24 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Blackjack Lab</title>
-  <meta name="description" content="Blackjack proof of concept: play with a strategy coach and card-count trainer, or simulate strategies." />
+  <meta name="description" content="Free blackjack training tool with play money only: practise basic strategy with a coach, train card counting and simulate strategies. No real-money gambling." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <h1>Blackjack Lab <span class="tag">proof of concept</span></h1>
-    <nav class="tabs" role="tablist">
-      <button role="tab" class="tab active" data-tab="play" aria-selected="true">Play</button>
-      <button role="tab" class="tab" data-tab="sim" aria-selected="false">Simulate</button>
+    <h1>Blackjack Lab <span class="tag">v0.2 draft</span></h1>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" class="tab active" id="tabbtn-play" data-tab="play" aria-selected="true" aria-controls="tab-play">Play</button>
+      <button role="tab" class="tab" id="tabbtn-train" data-tab="train" aria-selected="false" aria-controls="tab-train" tabindex="-1">Train</button>
+      <button role="tab" class="tab" id="tabbtn-sim" data-tab="sim" aria-selected="false" aria-controls="tab-sim" tabindex="-1">Simulate</button>
     </nav>
   </header>
 
   <main>
     <!-- ================= PLAY ================= -->
-    <section id="tab-play" class="panel active">
+    <section id="tab-play" class="panel active" role="tabpanel" aria-labelledby="tabbtn-play">
+      <p class="edge-note small">The house has an edge in blackjack, and betting systems do not change it.
+        This is a training and experimentation tool, with play money only.</p>
       <div class="settings">
         <label>Table rules <select id="preset"></select></label>
         <label>Deck source
@@ -27,8 +30,10 @@
             <option value="local">Local shuffle (offline)</option>
           </select>
         </label>
+        <label>Count system <select id="countSystem"></select></label>
         <label class="check"><input type="checkbox" id="showHints" /> Strategy hints</label>
-        <label class="check"><input type="checkbox" id="showCount" /> Show Hi-Lo count</label>
+        <label class="check"><input type="checkbox" id="showCount" /> Show count</label>
+        <label class="check"><input type="checkbox" id="insuranceOn" /> Offer insurance</label>
       </div>
       <p id="rulesLine" class="muted small"></p>
 
@@ -37,15 +42,26 @@
           <div class="area-label">Dealer <span id="dealerTotal" class="total"></span></div>
           <div id="dealerCards" class="cards"></div>
         </div>
-        <div id="message" class="message" aria-live="polite">Place a bet and press Deal.</div>
+        <div class="message-wrap">
+          <div id="message" class="message" aria-live="polite">Place a bet and press Deal.</div>
+          <div id="roundSummary" class="round-summary" aria-live="polite"></div>
+        </div>
         <div class="area">
           <div class="area-label">You</div>
           <div id="playerHands" class="hands"></div>
         </div>
       </div>
 
+      <div id="insurancePrompt" class="insurance" hidden>
+        <div class="btn-row">
+          <button id="insYes" class="primary">Insurance <kbd>I</kbd></button>
+          <button id="insNo">No insurance <kbd>N</kbd></button>
+        </div>
+        <p id="insReason" class="small"></p>
+      </div>
+
       <div class="controls">
-        <label class="bet">Bet $ <input id="bet" type="number" min="1" step="1" value="10" /></label>
+        <label class="bet">Bet (play $) <input id="bet" type="number" min="1" step="1" value="10" /></label>
         <button id="deal" class="primary">Deal <kbd>Space</kbd></button>
         <button data-action="hit">Hit <kbd>H</kbd></button>
         <button data-action="stand">Stand <kbd>S</kbd></button>
@@ -55,54 +71,169 @@
       </div>
 
       <div class="stats">
-        <div class="stat"><span class="k">Bankroll</span><span id="bankroll" class="v">$1,000</span></div>
+        <div class="stat"><span class="k">Play-money bankroll</span><span id="bankroll" class="v">$1,000</span></div>
         <div class="stat"><span class="k">Strategy accuracy</span><span id="accuracy" class="v">–</span></div>
         <div class="stat count-only"><span class="k">Running count</span><span id="running" class="v">0</span></div>
-        <div class="stat count-only"><span class="k">True count</span><span id="trueCount" class="v">0.0</span></div>
+        <div class="stat count-only"><span class="k" id="trueCountLabel">True count</span><span id="trueCount" class="v">0.0</span></div>
         <div class="stat"><span class="k">Cards left</span><span id="cardsLeft" class="v">–</span></div>
       </div>
+      <p id="countNote" class="muted small count-only"></p>
       <p id="hint" class="hint" aria-live="polite"></p>
       <p id="feedback" class="feedback" aria-live="polite"></p>
-      <p id="status" class="muted small"></p>
+      <p id="status" class="muted small" aria-live="polite"></p>
       <button id="resetBankroll" class="link">Reset bankroll</button>
     </section>
 
+    <!-- ================= TRAIN ================= -->
+    <section id="tab-train" class="panel" role="tabpanel" aria-labelledby="tabbtn-train">
+      <h2 class="panel-title">Card-counting drill</h2>
+      <p class="warn" id="drillWarning">Practice tool only. Do not use this or any device at a casino table; it is illegal in some places, such as Nevada.</p>
+      <p class="muted small">Cards flash one at a time; keep the running count, then type it in. Counting is a skill
+        for estimating when the remaining cards slightly favour the player. It does not promise winnings: real
+        casinos vary, and they may shuffle early, limit bets or refuse to let counters play.</p>
+
+      <form id="drillSetup" class="settings" novalidate>
+        <label>Count system <select id="drillSystem"></select></label>
+        <label>Cards
+          <select id="drillCount">
+            <option value="10">10</option>
+            <option value="20">20</option>
+            <option value="52">52 (one deck)</option>
+            <option value="custom">Custom (5–104)</option>
+          </select>
+        </label>
+        <label id="drillCustomWrap" hidden>Number of cards <input id="drillCustom" type="number" min="5" max="104" step="1" value="30" /></label>
+        <label class="range">Speed
+          <input id="drillSpeed" type="range" min="0.5" max="3" step="0.25" value="1" aria-describedby="drillSpeedOut" />
+          <output id="drillSpeedOut" for="drillSpeed">1.00 s per card</output>
+        </label>
+        <div class="btn-row"><button id="drillStart" type="submit" class="primary">Start drill</button></div>
+      </form>
+      <p id="drillStartNote" class="muted small"></p>
+
+      <div id="drillStage" class="drill-stage" hidden>
+        <div class="drill-felt">
+          <div id="drillCard" class="drill-card"></div>
+          <div id="drillProgress" class="drill-progress"></div>
+        </div>
+        <form id="drillAnswer" class="drill-answer" novalidate hidden>
+          <label for="drillInput">Running count</label>
+          <input id="drillInput" type="number" step="1" autocomplete="off" />
+          <button type="submit" class="primary">Check <kbd>Enter</kbd></button>
+        </form>
+        <div id="drillResult" class="drill-result" hidden></div>
+        <div class="btn-row">
+          <button id="drillNext" class="primary" hidden>Next drill</button>
+          <button id="drillStop" hidden>Stop <kbd>Esc</kbd></button>
+        </div>
+      </div>
+      <p id="drillStatus" class="muted small" aria-live="polite"></p>
+
+      <h3 class="sub">Your drill stats (this browser only)</h3>
+      <div id="drillStats"></div>
+      <button id="drillReset" class="link">Reset stats</button>
+    </section>
+
     <!-- ================= SIMULATE ================= -->
-    <section id="tab-sim" class="panel">
+    <section id="tab-sim" class="panel" role="tabpanel" aria-labelledby="tabbtn-sim">
+      <p class="edge-note small">The house has an edge in blackjack, and betting systems do not change it.
+        This is a training and experimentation tool, with play money only.</p>
       <p class="muted">Runs the same rules engine against a seeded local shoe in a background thread.
         Edge = profit ÷ total initial bets (negative = house wins).</p>
       <form id="simForm" class="settings">
         <label>Table rules <select id="simPreset"></select></label>
         <label>Play strategy <select id="simPlay"></select></label>
         <label>Bet strategy <select id="simBet"></select></label>
+        <label>Counting system <select id="simCounter"></select></label>
         <label>Hands <input id="simHands" type="number" value="200000" min="1000" step="1000" /></label>
         <label>Seed <input id="simSeed" type="number" value="42" /></label>
+        <label class="check"><input type="checkbox" id="simInsurance" checked /> Offer insurance</label>
         <div class="btn-row">
           <button type="submit" class="primary">Run</button>
           <button type="button" id="simSuite">Run comparison suite</button>
           <button type="button" id="simClear" class="link">Clear</button>
         </div>
       </form>
+      <p class="muted small">The counting system drives the Hi-Lo index plays and the count-based spread. Index plays
+        and the spread are tuned for Hi-Lo; other counts are approximate.</p>
       <progress id="simProgress" max="1" value="0" hidden></progress>
-      <div class="table-wrap">
+      <p id="simStatus" class="muted small" aria-live="polite"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Simulation results">
         <table id="simResults">
           <thead>
             <tr>
-              <th>Rules</th><th>Play</th><th>Bet</th><th class="num">Hands</th>
-              <th class="num">Edge</th><th class="num">Avg bet</th><th class="num">SD/hand</th>
-              <th class="num">Max drawdown</th><th class="num">Time</th>
+              <th>Chart</th><th>Rules</th><th>Play</th><th>Bet</th><th>Count</th><th class="num">Hands</th>
+              <th class="num">Edge ± SE</th><th class="num">95% CI</th><th class="num">N0 (hands)</th>
+              <th class="num">Avg bet</th><th class="num">SD/hand</th><th class="num">Max drawdown</th>
+              <th class="num">Insurance taken</th><th class="num">Time</th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
       </div>
-      <p class="muted small">Tip: standard error of the edge ≈ SD ÷ √hands. At 200k hands that is about ±0.25%,
-        so small differences need more hands (try 2,000,000).</p>
+      <p class="muted small"><strong>SE</strong> (standard error) is how far the measured edge typically sits from the
+        true edge; it halves when you run 4× the hands.
+        <strong>95% CI</strong> is the range that contains the true edge in 95% of runs like this one (edge ± 1.96 SE).
+        <strong>N0</strong> is the number of hands needed for the expected profit to equal one standard deviation of
+        results; it is n/a when the edge is negative.</p>
+      <p class="muted small">Simulated results assume perfect play, the selected rules and no casino countermeasures
+        (early shuffles, bet limits or being asked to leave). A positive edge here is not a prediction of real-world
+        winnings. Betting systems such as Martingale and Paroli change the size and timing of wins and losses, not the
+        house edge.</p>
+
+      <figure id="chartFigure" class="chart" hidden>
+        <h3 id="chartTitle" class="chart-title"></h3>
+        <div id="chartHost" class="chart-host"></div>
+        <ul id="chartLegend" class="chart-legend"></ul>
+        <p id="chartSummary" class="small"></p>
+        <figcaption class="muted small">Simulated play-money results. Past or simulated results do not predict real-world outcomes.</figcaption>
+      </figure>
+      <p id="chartHelp" class="muted small">Tick "Chart" on up to 5 result rows to overlay their bankroll curves.</p>
     </section>
   </main>
 
-  <footer class="muted small">Cards &amp; shuffling by <a href="https://deckofcardsapi.com/">deckofcardsapi.com</a>.
-    Play money only. No real-money gambling.</footer>
+  <section id="about" class="about">
+    <h2>About Blackjack Lab</h2>
+    <p>Blackjack Lab is a free, non-commercial tool for learning blackjack strategy and the mathematics of the game.
+      All money shown is play money. It has no cash value, cannot be bought, sold, transferred or cashed out, and is
+      never exchanged for prizes. You can reset the bankroll at any time.</p>
+
+    <h3>The house always has an edge</h3>
+    <p>In blackjack the casino has a built-in advantage. Even perfect basic strategy loses money in the long run
+      (about 0.4% of the amount bet under this site's default rules). No betting system, including Martingale and
+      Paroli, changes that edge. It only changes how wins and losses are spread out.</p>
+
+    <h3>About card counting</h3>
+    <p>Card counting is a legal mental technique for estimating when the remaining cards slightly favour the player.
+      The advantage is small and the swings are large. The simulator assumes perfect play under idealised conditions.
+      Real casinos may shuffle early, limit your bets or refuse to let you play. Using any device (including a phone
+      or app) to help count cards at a casino table is a crime in some places, such as Nevada. Nothing on this site
+      is a promise or prediction that you will win money.</p>
+    <p>This site is for education and entertainment only. It is not financial, gambling or legal advice.</p>
+
+    <h3>Play responsibly</h3>
+    <p>If you gamble for real and it stops being fun, or you find yourself chasing losses, help is free and
+      confidential. US: call or text <a href="https://ncpgambling.org/help-treatment/">1-800-GAMBLER</a>
+      (National Council on Problem Gambling). UK: National Gambling Helpline
+      <a href="https://www.gamcare.org.uk/">0808 8020 133</a> (GamCare).
+      Elsewhere: <a href="https://gamcare.org.uk/self-help/links-to-other-support-agencies/international-support-contacts/">international support contacts</a>.</p>
+
+    <h3>Privacy</h3>
+    <p>Blackjack Lab has no accounts, ads, analytics or tracking cookies. Your play-money bankroll and settings are
+      saved only in your browser's local storage on this device, and we never receive them. To delete them, clear
+      this site's data in your browser. Card images, and shuffles when "Deck source" is set to deckofcardsapi.com,
+      are loaded from deckofcardsapi.com, a third-party service that receives your IP address and standard request
+      details when your browser connects to it. Choose "Local shuffle (offline)" to avoid the shuffle requests.
+      This site is hosted by Netlify, which processes standard server logs (such as IP addresses) to deliver and
+      protect the site. Questions: [OWNER CONTACT EMAIL OR FORM].</p>
+  </section>
+
+  <footer class="muted small">
+    <p>Blackjack Lab is a free training tool. Play money only: chips have no cash value and cannot be bought,
+      cashed out, transferred or exchanged for prizes. No real-money gambling. Intended for adults (18+).</p>
+    <p>Cards &amp; shuffling by <a href="https://deckofcardsapi.com/">deckofcardsapi.com</a>.
+      <a href="#about">About, disclaimer &amp; privacy</a></p>
+  </footer>
 
   <script type="module" src="src/ui.js"></script>
 </body>

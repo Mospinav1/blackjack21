@@ -9,8 +9,9 @@ import { COUNTERS, PLAY_STRATEGIES, BET_STRATEGIES } from './strategy.js';
  * @param opts.hands    rounds to play
  * @param opts.play     PLAY_STRATEGIES id
  * @param opts.bet      BET_STRATEGIES id
- * @param opts.counter  COUNTERS id (default 'hilo'); its trueCount() feeds bet ramps, index plays and insurance.
- *                      Index plays / insurance thresholds are calibrated for Hi-Lo.
+ * @param opts.counter  COUNTERS id (default 'hilo'). Bet ramps get counter.betCount() and index plays /
+ *                      insurance get counter.indexCount(): both on the Hi-Lo true-count scale (identical to
+ *                      trueCount() for Hi-Lo). Indices are Hi-Lo's, so for other systems they are approximate.
  * @param opts.seed     deck + rng seed
  */
 export function simulate({ rules, hands = 100000, play = 'basic', bet = 'flat', counter: counterId = 'hilo', seed = 1, onProgress } = {}) {
@@ -26,28 +27,30 @@ export function simulate({ rules, hands = 100000, play = 'basic', bet = 'flat', 
   const insFn = PLAY_STRATEGIES[play].insurance ?? null;
   const better = BET_STRATEGIES[bet].make();
 
-  let net = 0, wagered = 0, sumSq = 0, peak = 0, maxDrawdown = 0, wins = 0, losses = 0;
+  let net = 0, wagered = 0, sumSq = 0, sumBetSq = 0, sumNetBet = 0, peak = 0, maxDrawdown = 0, wins = 0, losses = 0;
   let insuranceOffered = 0, insuranceTaken = 0, insuranceNet = 0;
   const curveEvery = Math.max(1, Math.floor(hands / 200));
   const curve = [0];
 
   for (let i = 1; i <= hands; i++) {
     if (game.needsShuffle()) { deck.shuffle(); counter.reset(rules.decks); }
-    const units = better.bet({ trueCount: counter.trueCount(deck), running: counter.running });
+    const units = better.bet({ trueCount: counter.betCount(deck), running: counter.running });
     const round = game.startRound(units);
     if (round.phase === 'insurance') {
       insuranceOffered++;
-      const take = insFn !== null && !!insFn(game.context({ trueCount: counter.trueCount(deck), rng }));
+      const take = insFn !== null && !!insFn(game.context({ trueCount: counter.indexCount(deck), rng }));
       game.resolveInsurance(take);
       if (take) { insuranceTaken++; insuranceNet += round.insurance.net; }
     }
     while (round.phase === 'player') {
-      game.act(playFn(game.context({ trueCount: counter.trueCount(deck), rng })));
+      game.act(playFn(game.context({ trueCount: counter.indexCount(deck), rng })));
     }
     const rn = round.net;
     net += rn;
     wagered += units;
     sumSq += rn * rn;
+    sumBetSq += units * units;
+    sumNetBet += rn * units;
     if (rn > 0) wins++; else if (rn < 0) losses++;
     better.result(rn, units);
     if (net > peak) peak = net;
@@ -60,7 +63,16 @@ export function simulate({ rules, hands = 100000, play = 'basic', bet = 'flat', 
   const sd = Math.sqrt(Math.max(0, sumSq / hands - mean * mean));
   const avgBet = wagered / hands;
   const edgePct = (net / wagered) * 100;
-  const seEdgePct = (sd / (avgBet * Math.sqrt(hands))) * 100;
+  /* Statistics (approved, docs/reviews/2026-12-01-math-signoff.md, spec C1):
+     x_i = round net in units (main hand(s) incl. doubles, splits, surrender, PLUS insurance/even money);
+     b_i = INITIAL bet of round i (doubles, splits and insurance stakes are not in the denominator).
+     edge R = Σx / Σb (ratio estimator). Its standard error by the delta method is
+       SE(R) = sqrt( Var(x_i − R·b_i) / n ) / mean(b),  Var(x − Rb) = E[x²] − 2R·E[xb] + R²·E[b²] − (E[x] − R·E[b])²
+     (the last term is exactly 0 by definition of R). At flat betting this is sdPerHand / √n.
+     Rounds within a shoe are treated as independent; batch-means checks showed no measurable inflation. */
+  const R = net / wagered;
+  const varResid = Math.max(0, sumSq / hands - 2 * R * (sumNetBet / hands) + R * R * (sumBetSq / hands));
+  const seEdgePct = (Math.sqrt(varResid / hands) / avgBet) * 100;
   return {
     hands,
     play,

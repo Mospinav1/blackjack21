@@ -2,7 +2,7 @@
 // A play strategy is (ctx) => action, where ctx = { cards, up, legal, rules, trueCount, rng }.
 
 import { cardValue } from './cards.js';
-import { handTotal } from './hand.js';
+import { handTotal, isBlackjack } from './hand.js';
 
 /* ---------------- Card counting ----------------
    A counting system is a tag table over ranks 2..9, T (all 10-value cards) and A.
@@ -57,6 +57,22 @@ export class TagCounter {
   decksRemaining(deck) { return deck.remaining / 52; }
   /** Balanced: running ÷ decks remaining (min 0.5). Unbalanced: the running count itself. */
   trueCount(deck) { return this.balanced ? this.running / Math.max(deck.remaining / 52, 0.5) : this.running; }
+  /**
+   * Hi-Lo-equivalent true count, used by the simulator for Hi-Lo-calibrated index plays and insurance.
+   * Balanced: trueCount ÷ hiloScale, where hiloScale = Σ tag·hiloTag ÷ Σ hiloTag² over a deck (the least-squares
+   * slope of this system's count on Hi-Lo's): Hi-Lo 1, Wong Halves 1.0, Omega II 1.6, Zen 1.7.
+   */
+  indexCount(deck) { return this.trueCount(deck) / this.hiloScale; }
+  /** Count fed to bet ramps (Hi-Lo-equivalent TC scale). KOCounter overrides it with a key-count/pivot ramp. */
+  betCount(deck) { return this.indexCount(deck); }
+  get hiloScale() {
+    if (this._scale == null) {
+      let sh = 0, hh = 0;
+      for (const [rank, k] of Object.entries(RANK_KEY)) { sh += this.tags[k] * TAGS.hilo[RANK_KEY[rank]]; hh += TAGS.hilo[k] ** 2; }
+      this._scale = sh / hh;
+    }
+    return this._scale;
+  }
 }
 
 export class KOCounter extends TagCounter {
@@ -64,6 +80,16 @@ export class KOCounter extends TagCounter {
   /** Bet-raising key count for the current deck count (rookie KO; interpolated for 3–5 and 7 decks). */
   get keyCount() { return koKeyCount(this.decks); }
   get pivot() { return 4; }
+  /**
+   * Hi-Lo-equivalent TC for index plays/insurance: KO tags minus their +4/deck drift, per deck remaining:
+   * (RC − 4) ÷ decksRemaining + 4 (equals RC at the pivot; KO tags have hiloScale 1).
+   */
+  indexCount(deck) { return (this.running - this.pivot) / Math.max(deck.remaining / 52, 0.5) + this.pivot; }
+  /**
+   * Bet ramp signal from the RUNNING count, as KO players bet: maps key count → 2 and pivot → 5 on the
+   * Hi-Lo TC scale, so the standard 1–8 ramp bets 1 below the key count, 2 at it and 8 at the pivot.
+   */
+  betCount() { return 2 + (3 * (this.running - this.keyCount)) / (this.pivot - this.keyCount); }
 }
 
 export const hiLoTag = (card) => {
@@ -126,6 +152,8 @@ export function chartCode({ cards, up, legal, rules }) {
   const i = col(up);
   const upV = cardValue(up);
   if (cards.length === 2 && legal.includes('split') && cardValue(cards[0]) === cardValue(cards[1])) {
+    // H17, 4–8 decks, late surrender: surrender 8-8 vs A (else split).
+    if (rules.h17 && upV === 11 && cardValue(cards[0]) === 8 && legal.includes('surrender')) return 'R';
     const row = PAIRS[cardValue(cards[0])];
     if (row && row[i] === 'P') return 'P';
   }
@@ -207,18 +235,21 @@ export function hiLoStrategy(ctx) {
   }
   const basic = basicStrategy(ctx);
   if (basic === 'surrender') return basic;
+  // A basic-strategy split is never overridden by a hard-TOTAL index (8-8 v 10 is not "16 v 10",
+  // 6-6 v 2..6 is not "12 v x"). Only the pair entries (10-10) below apply to pairs.
+  const totalsApply = basic !== 'split';
 
   const isPair = ctx.cards.length === 2 && cardValue(ctx.cards[0]) === cardValue(ctx.cards[1]);
   for (const e of I18_ABOVE) {
     if (e.up !== upV || tc < e.index) continue;
     if (e.pair != null) {
       if (isPair && cardValue(ctx.cards[0]) === e.pair && ctx.legal.includes('split')) return 'split';
-    } else if (hard && e.total === total && ctx.legal.includes(e.play)) {
+    } else if (totalsApply && hard && e.total === total && ctx.legal.includes(e.play)) {
       return e.play;
     }
   }
   for (const e of I18_BELOW) {
-    if (hard && e.total === total && e.up === upV && tc < e.index) return 'hit';
+    if (totalsApply && hard && e.total === total && e.up === upV && tc < e.index) return 'hit';
   }
   return basic;
 }
@@ -227,12 +258,20 @@ export function hiLoStrategy(ctx) {
 
 // Insurance decisions: (ctx) => boolean, called only in the 'insurance' phase (ctx.legal is []).
 export const neverInsure = () => false;
-/** Illustrious 18 #1: insure at Hi-Lo true count >= +3. */
-export const hiLoInsurance = (ctx) => (ctx.trueCount ?? 0) >= 3;
+/**
+ * Even money (player blackjack, pays 1:1) beats keeping the blackjack when bjPayout × P(no dealer BJ) < 1.
+ * With P(ten under an Ace) ≈ 4/13 that is bjPayout < 13/9 ≈ 1.44: decline at 3:2, TAKE at 6:5
+ * (EV 1.00 vs ≈ 0.83; Las Vegas Advisor, "Even money 6-5 blackjack").
+ */
+export const evenMoneyBetter = (ctx) => !!ctx.cards && isBlackjack(ctx.cards) && (ctx.rules?.bjPayout ?? 1.5) * (9 / 13) < 1;
+/** Basic strategy: never insure; take even money only when it beats the blackjack payout (6:5 games). */
+export const basicInsurance = (ctx) => evenMoneyBetter(ctx);
+/** Illustrious 18 #1: insure at Hi-Lo true count >= +3 (and the basic even-money rule). */
+export const hiLoInsurance = (ctx) => (ctx.trueCount ?? 0) >= 3 || evenMoneyBetter(ctx);
 
 // Each entry: { label, fn(ctx) => action, insurance?(ctx) => boolean }. A missing insurance() means "never insure".
 export const PLAY_STRATEGIES = {
-  basic: { label: 'Basic strategy', fn: basicStrategy, insurance: neverInsure },
+  basic: { label: 'Basic strategy', fn: basicStrategy, insurance: basicInsurance },
   hilo: { label: 'Basic + Hi-Lo deviations (I18 + Fab 4)', fn: hiLoStrategy, insurance: hiLoInsurance },
   mimic: { label: 'Mimic the dealer (hit < 17)', fn: (ctx) => (handTotal(ctx.cards).total < 17 ? 'hit' : 'stand'), insurance: neverInsure },
   neverBust: { label: 'Never bust (stand on 12+)', fn: (ctx) => (handTotal(ctx.cards).total < 12 ? 'hit' : 'stand'), insurance: neverInsure },

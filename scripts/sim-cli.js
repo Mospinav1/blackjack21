@@ -35,6 +35,7 @@ const rows = jobs.map(([play, bet]) => {
     '95% CI': `${r.ci95[0].toFixed(2)} … ${r.ci95[1].toFixed(2)}`,
     'avg bet': r.avgBet.toFixed(2),
     'sd/hand': r.sdPerHand.toFixed(3),
+    'N0': Number.isFinite(r.n0) ? Math.round(r.n0) : 'n/a',
     'max DD (u)': Math.round(r.maxDrawdown),
     'ins. taken': r.insuranceTaken,
     'sec': (r.ms / 1000).toFixed(1),

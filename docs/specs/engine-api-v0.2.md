@@ -62,6 +62,7 @@ It is always present, on every round:
 round.insurance = {
   offered: boolean,  // true if the round entered the 'insurance' phase
   taken:   boolean,
+  evenMoney: boolean, // true if taken while the player had blackjack (math sign-off 2026-12-01)
   bet:     number,   // initialBet / 2 when taken, else 0
   net:     number,   // +2 × bet if dealer blackjack, −bet if not, 0 if not taken
 }
@@ -77,22 +78,25 @@ Hand-level `h.net` / `h.result` **exclude** insurance. Show the insurance result
 | **Even money** (player blackjack, insure), dealer blackjack | push (0) | +10 | **+10** |
 | **Even money**, no dealer blackjack | blackjack (+15) | −5 | **+10** |
 
-Even money falls out of the maths: it is exactly +1× the bet **only at a 3:2 payout**. At 6:5, insuring a blackjack
-nets +0.7× (no dealer blackjack) or +1× (dealer blackjack). There is no separate "even money" call;
-the engine gives the same result either way. If the UI labels it "even money", consider hiding that label when
-`rules.bjPayout !== 1.5`.
+**Changed in math sign-off (2026-12-01):** taking insurance with a player blackjack is **even money** and nets exactly
++1× the initial bet at **every** payout, 6:5 included (casinos pay even money 1:1). The hand still settles normally
+(push or blackjack) and `insurance.net = initialBet − hand.net`, so at 3:2 the numbers are exactly the table above;
+at 6:5 without a dealer blackjack it is hand +12, insurance −2, round +10. Always use `round.net` for the bankroll.
+The "Even money" label is correct at any payout.
 
 ## 4. Strategies: insurance decisions
 
 Each `PLAY_STRATEGIES` entry may have `insurance(ctx) => boolean`. If it is missing, the strategy never insures.
 ```js
 import { PLAY_STRATEGIES, insuranceDecision, hiLoInsurance } from './strategy.js';
-PLAY_STRATEGIES.basic.insurance   // () => false   (also mimic, neverBust)
-PLAY_STRATEGIES.hilo.insurance    // ctx => ctx.trueCount >= 3   (Illustrious 18 #1)
+PLAY_STRATEGIES.basic.insurance   // never insures; takes EVEN MONEY only when bjPayout < 13/9 (i.e. at 6:5, not 3:2)
+PLAY_STRATEGIES.mimic / neverBust // () => false
+PLAY_STRATEGIES.hilo.insurance    // ctx => ctx.trueCount >= 3 || basic even-money rule   (Illustrious 18 #1)
 PLAY_STRATEGIES.random.insurance  // ctx => ctx.rng() < 0.5
 insuranceDecision('hilo', game.context({ trueCount }))  // safe helper: false if the id is unknown or has no insurance()
 ```
-For the coach hint during the insurance phase, use `insuranceDecision('basic', ctx)`, which is always "No". When
+For the coach hint during the insurance phase, use `insuranceDecision('basic', ctx)`: "No", except "Yes" to even money
+on 6:5 tables (EV 1.00 vs ≈ 0.83 for keeping the blackjack). When
 the count is shown, use `insuranceDecision('hilo', { ...ctx, trueCount })`.
 
 ## 5. Counting systems: `TagCounter` + `COUNTERS`
@@ -148,7 +152,16 @@ All five tag rows in the research table match the published systems. I found no 
 - The research note says the KO "key count ≈ +1 or +2". That is only right for 1–2 decks. With the standard IRC,
   rookie-KO key counts are 6D −4 and 8D −6, and the pivot is +4. `keyCount` uses those values.
 
-### Calibration caveats (important for labels)
+### Calibration (changed in math sign-off 2026-12-01)
+Counters now also expose `indexCount(deck)` and `betCount(deck)`, both on the **Hi-Lo true-count scale**, and
+`hiloScale` (Σ tag·HiLoTag ÷ Σ HiLoTag²: Hi-Lo 1, Wong Halves 1.0, Omega II 1.6, Zen 1.7). The simulator feeds
+`betCount` to bet ramps and `indexCount` to index plays and insurance. For balanced systems both are `trueCount ÷ hiloScale`.
+For KO, `indexCount = (RC − 4) ÷ decksRemaining + 4` and `betCount` maps key count → 2 and pivot → 5, so the 1–8 ramp
+bets 1 below the key count, 2 at it and 8 at the pivot (bet from the running count, as KO players do).
+`trueCount()` is unchanged: use it for display. The caveats below are superseded for the simulator; the index
+numbers themselves are still Hi-Lo's, so non-Hi-Lo results remain approximate.
+
+### Original calibration caveats (pre-sign-off; kept for history)
 - The index plays (`hilo` strategy: I18, Fab 4 and insurance at +3) and the `hiloSpread` bet ramp are
   **Hi-Lo calibrated**. With another counter, the simulator passes that counter's `trueCount()` into them unchanged.
   - Level-2/3 systems (Omega II, Zen, Wong Halves) produce roughly 1.5–2× larger true counts. The same ramp then
@@ -171,9 +184,9 @@ maxDrawdown, winPct, lossPct, curve, ms`) and adds:
 | field | meaning |
 |---|---|
 | `counter` | counter id used |
-| `seEdgePct` | standard error of `edgePct`, = `sdPerHand / (avgBet·√hands) · 100` |
+| `seEdgePct` | standard error of `edgePct` (ratio/delta-method estimator, see the comment in `sim.js`; equals `sdPerHand / √hands · 100` at flat betting) |
 | `ci95` | `[edgePct − 1.96·SE, edgePct + 1.96·SE]` (in %) |
-| `n0` | `(sdPerHand / evPerHand)²`, or `Infinity` when EV ≤ 0 (show "∞" or "—"). Structured clone keeps `Infinity`; `JSON.stringify` turns it into `null`. |
+| `n0` | `(sdPerHand / evPerHand)²`, or `Infinity` when EV ≤ 0 (show "n/a (negative edge)", spec C2; test with `Number.isFinite`). Structured clone keeps `Infinity`; `JSON.stringify` turns it into `null`. |
 | `insuranceOffered` | rounds that entered the insurance phase |
 | `insuranceTaken` | rounds where the strategy insured |
 | `insuranceNet` | units won or lost on insurance (already included in `net`) |

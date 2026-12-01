@@ -129,7 +129,7 @@ test('insurance is offered before the peek when the dealer shows an Ace', () => 
   const r = g.startRound(10);
   assert.equal(r.phase, 'insurance');
   assert.equal(r.holeRevealed, false);
-  assert.deepEqual(r.insurance, { offered: true, taken: false, bet: 0, net: 0 });
+  assert.deepEqual(r.insurance, { offered: true, taken: false, evenMoney: false, bet: 0, net: 0 });
   assert.deepEqual(g.legalActions(), []);
   assert.throws(() => g.act('stand'), /Illegal action/);
   assert.throws(() => g.startRound(10), /in progress/);
@@ -143,7 +143,7 @@ test('insurance taken, dealer blackjack: 2:1 on half bet offsets the main loss',
   assert.equal(r.phase, 'done');
   assert.equal(r.hands[0].result, 'dealer blackjack');
   assert.equal(r.hands[0].net, -10);
-  assert.deepEqual(r.insurance, { offered: true, taken: true, bet: 5, net: 10 });
+  assert.deepEqual(r.insurance, { offered: true, taken: true, evenMoney: false, bet: 5, net: 10 });
   assert.equal(r.net, 0);
 });
 
@@ -152,7 +152,7 @@ test('insurance declined, dealer blackjack: lose the main bet only', () => {
   g.startRound(10);
   const r = g.resolveInsurance(false);
   assert.equal(r.phase, 'done');
-  assert.deepEqual(r.insurance, { offered: true, taken: false, bet: 0, net: 0 });
+  assert.deepEqual(r.insurance, { offered: true, taken: false, evenMoney: false, bet: 0, net: 0 });
   assert.equal(r.net, -10);
 });
 
@@ -165,7 +165,7 @@ test('insurance taken, no dealer blackjack: insurance lost, play continues', () 
   assert.ok(g.legalActions().includes('stand'));
   g.act('stand');
   assert.equal(r.hands[0].result, 'win');
-  assert.deepEqual(r.insurance, { offered: true, taken: true, bet: 5, net: -5 });
+  assert.deepEqual(r.insurance, { offered: true, taken: true, evenMoney: false, bet: 5, net: -5 });
   assert.equal(r.net, 5); // +10 - 5
 });
 
@@ -179,7 +179,7 @@ test('insurance declined, no dealer blackjack: identical to insurance off', () =
   off.act('stand');
   assert.equal(on.round.net, 10);
   assert.equal(off.round.net, on.round.net);
-  assert.deepEqual(off.round.insurance, { offered: false, taken: false, bet: 0, net: 0 });
+  assert.deepEqual(off.round.insurance, { offered: false, taken: false, evenMoney: false, bet: 0, net: 0 });
 });
 
 test('even money: insurance with a player blackjack nets exactly +1x bet either way (3:2)', () => {
@@ -205,13 +205,28 @@ test('even money: insurance with a player blackjack nets exactly +1x bet either 
   assert.equal(g.resolveInsurance(false).net, 0);
 });
 
-test('even money is only exactly 1:1 at 3:2; at 6:5 insuring a blackjack gives +0.7x or +1x', () => {
+test('even money pays exactly +1x at any payout (6:5 included); declining at 6:5 pays 1.2x or pushes', () => {
   let g = game(['AS', 'AH', 'KD', '9C'], { bjPayout: 1.2 });
   g.startRound(10);
-  assert.equal(g.resolveInsurance(true).net, 7);
+  let r = g.resolveInsurance(true);
+  assert.equal(r.phase, 'done');
+  assert.equal(r.net, 10);
+  assert.equal(r.hands[0].result, 'blackjack');
+  assert.equal(r.insurance.evenMoney, true);
+  assert.equal(r.insurance.net + r.hands[0].net, r.net); // decomposition stays consistent
   g = game(['AS', 'AH', 'KD', 'KC'], { bjPayout: 1.2 });
   g.startRound(10);
-  assert.equal(g.resolveInsurance(true).net, 10);
+  r = g.resolveInsurance(true);
+  assert.equal(r.net, 10);
+  assert.equal(r.hands[0].result, 'push');
+  g = game(['AS', 'AH', 'KD', '9C'], { bjPayout: 1.2 });
+  g.startRound(10);
+  assert.equal(g.resolveInsurance(false).net, 12);
+  // at 3:2 even money decomposes exactly like insurance: stake 5, -5 here
+  g = game(['AS', 'AH', 'KD', '9C']);
+  g.startRound(10);
+  r = g.resolveInsurance(true);
+  assert.deepEqual(r.insurance, { offered: true, taken: true, evenMoney: true, bet: 5, net: -5 });
 });
 
 test('insurance is based on the initial bet and still counts after a split', () => {

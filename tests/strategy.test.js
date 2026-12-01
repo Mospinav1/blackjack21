@@ -206,3 +206,68 @@ test('simulation check: insurance off the top costs ≈ 7.4% of the insurance be
     delete PLAY_STRATEGIES.__alwaysInsure;
   }
 });
+
+/* ---------------- Math sign-off fixes (docs/reviews/2026-12-01-math-signoff.md) ---------------- */
+
+test('hilo: hard-total indices never override a basic-strategy split', () => {
+  assert.equal(hiLoStrategy(ctx(['8S', '8H'], '0D', { trueCount: 2 })), 'split'); // not "16 v 10 stand"
+  assert.equal(hiLoStrategy(ctx(['8S', '8H'], '0D', { trueCount: 0 })), 'split');
+  assert.equal(hiLoStrategy(ctx(['6S', '6H'], '2D', { trueCount: 4 })), 'split'); // not "12 v 2 stand"
+  assert.equal(hiLoStrategy(ctx(['6S', '6H'], '3D', { trueCount: 3 })), 'split'); // not "12 v 3 stand"
+  for (const up of ['4D', '5D', '6D']) assert.equal(hiLoStrategy(ctx(['6S', '6H'], up, { trueCount: -5 })), 'split');
+  // the same totals without a split still use the index
+  const noSplit = ALL.filter((a) => a !== 'split' && a !== 'surrender');
+  assert.equal(hiLoStrategy(ctx(['8S', '8H'], '0D', { trueCount: 2, legal: noSplit })), 'stand');
+  assert.equal(hiLoStrategy(ctx(['6S', '6H'], '2D', { trueCount: 4, legal: noSplit })), 'stand');
+  assert.equal(hiLoStrategy(ctx(['0S', '2H'], '2D', { trueCount: 4 })), 'stand'); // 10-2 v 2 at +4
+  // 10-10 pair indices still split
+  assert.equal(hiLoStrategy(ctx(['0S', 'KH'], '6D', { trueCount: 4 })), 'split');
+  assert.equal(hiLoStrategy(ctx(['0S', 'KH'], '6D', { trueCount: 3 })), 'stand');
+});
+
+test('H17 basic strategy: surrender 8-8 vs A, else split; S17 splits', () => {
+  const h17 = { rules: { ...BASE_RULES, h17: true } };
+  assert.equal(basicStrategy(ctx(['8S', '8H'], 'AD', h17)), 'surrender');
+  assert.equal(basicStrategy(ctx(['8S', '8H'], 'AD', { ...h17, legal: ['hit', 'stand', 'double', 'split'] })), 'split');
+  assert.equal(basicStrategy(ctx(['8S', '8H'], 'AD')), 'split');
+});
+
+test('even money: basic and hilo decline at 3:2, take at 6:5; plain insurance unaffected by payout', () => {
+  const bj = ctx(['AS', 'KH'], 'AD', { legal: [], phase: 'insurance' });
+  const r65 = { ...BASE_RULES, bjPayout: 1.2 };
+  assert.equal(insuranceDecision('basic', bj), false);
+  assert.equal(insuranceDecision('basic', { ...bj, rules: r65 }), true);
+  assert.equal(insuranceDecision('hilo', { ...bj, rules: r65, trueCount: -3 }), true);
+  assert.equal(insuranceDecision('hilo', { ...bj, trueCount: 0 }), false);
+  assert.equal(insuranceDecision('hilo', { ...bj, trueCount: 3 }), true);
+  assert.equal(insuranceDecision('basic', ctx(['0S', '7H'], 'AD', { legal: [], rules: r65 })), false);
+});
+
+test('Hi-Lo-equivalent scale and KO ramp/index counts', () => {
+  const scale = (id) => COUNTERS[id].make(6).hiloScale;
+  assert.equal(scale('hilo'), 1);
+  assert.equal(scale('wongHalves'), 1);
+  assert.ok(Math.abs(scale('omega2') - 1.6) < 1e-12);
+  assert.ok(Math.abs(scale('zen') - 1.7) < 1e-12);
+  const deck = { remaining: 3 * 52 };
+  const z = COUNTERS.zen.make(6);
+  z.running = 17;
+  assert.ok(Math.abs(z.indexCount(deck) - 17 / 3 / 1.7) < 1e-12);
+  assert.equal(z.betCount(deck), z.indexCount(deck));
+  const ko = COUNTERS.ko.make(6);
+  assert.equal(ko.betCount(deck), 2 + (3 * (-20 + 4)) / 8); // RC -20 well below key
+  ko.running = ko.keyCount;
+  assert.equal(ko.betCount(deck), 2);
+  ko.running = ko.pivot;
+  assert.equal(ko.betCount(deck), 5);
+  assert.equal(ko.indexCount(deck), 4); // pivot = +4 at any depth
+  ko.running = -2;
+  assert.equal(ko.indexCount(deck), 2); // (-2 - 4) / 3 + 4
+});
+
+test('simulate: SE uses the ratio (delta-method) estimator with spread bets', () => {
+  const rules = PRESETS['Vegas Strip — 6D S17 DAS LS 3:2'];
+  const r = simulate({ rules, hands: 50000, play: 'hilo', bet: 'hiloSpread', seed: 5 });
+  const naive = (r.sdPerHand / (r.avgBet * Math.sqrt(r.hands))) * 100;
+  assert.ok(r.seEdgePct > 0 && Math.abs(r.seEdgePct / naive - 1) < 0.05, `${r.seEdgePct} vs ${naive}`);
+});
