@@ -68,8 +68,9 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
         const actionsOff = await page.$$eval('[data-action]', (bs) => bs.every((b) => b.disabled));
         check(actionsOff, `[${vp.name}] other actions disabled during insurance`);
         const hint = (await page.textContent('#hint')) || '';
-        check(/No insurance/.test(hint), `[${vp.name}] coach hint declines insurance`);
-        await page.keyboard.press(takeInsurance ? 'i' : 'n');
+        check(/basic strategy says (No insurance|No thanks|Take even money)/.test(hint), `[${vp.name}] coach gives insurance advice`);
+        const coachTakes = /says Take even money/.test(hint);
+        await page.keyboard.press(takeInsurance || coachTakes ? 'i' : 'n');
         await page.waitForFunction(() => document.querySelector('#insurancePrompt').hidden);
         continue;
       }

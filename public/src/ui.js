@@ -124,7 +124,9 @@ const counting = () => $('#showCount').checked;
 const hiloCoach = () => counting() && state.countId === 'hilo';
 
 function trueCountNow() { return state.deck ? state.counter.trueCount(state.deck) : 0; }
-function strategyContext() { return state.game.context({ trueCount: trueCountNow() }); }
+// Strategies (index plays, insurance) take the Hi-Lo-scale index count; trueCount() is for display only.
+function indexCountNow() { return state.deck ? (state.counter.indexCount?.(state.deck) ?? state.counter.trueCount(state.deck)) : 0; }
+function strategyContext() { return state.game.context({ trueCount: indexCountNow() }); }
 
 function grade(ok, text) {
   state.decisions++;
@@ -150,7 +152,11 @@ function act(action) {
 }
 
 function insuranceCost() { return state.game.round.initialBet / 2; }
-function canAffordInsurance() { const r = state.game.round; return state.bankroll - r.initialBet >= r.initialBet / 2; }
+function canAffordInsurance() {
+  const r = state.game.round;
+  if (isEvenMoneyRound(r)) return true; // even money costs nothing extra: it pays 1:1 at once
+  return state.bankroll - r.initialBet >= r.initialBet / 2;
+}
 
 function insure(take) {
   const g = state.game;
@@ -160,15 +166,23 @@ function insure(take) {
   const ctx = strategyContext();
   const basic = insuranceDecision('basic', ctx);
   const hilo = hiloCoach() ? insuranceDecision('hilo', ctx) : basic;
-  const word = (t) => (t ? 'Taking insurance' : 'Declining insurance');
+  const even = isEvenMoneyRound(g.round);
+  const word = (t) => (even ? (t ? 'Taking even money' : 'Declining even money') : (t ? 'Taking insurance' : 'Declining insurance'));
   if (take === basic) grade(true, `${word(take)} matches basic strategy.`);
-  else if (take === hilo) grade(true, `${word(take)} matches the Hi-Lo index (take at TC ≥ +3; TC now ${signed(ctx.trueCount, 1)}).`);
-  else grade(false, take
-    ? 'Insurance is a side bet with a house edge; basic strategy never takes it.'
-    : `At TC ${signed(ctx.trueCount, 1)} the Hi-Lo index takes insurance (TC ≥ +3). Basic strategy would decline.`);
+  else if (take === hilo) grade(true, `${word(take)} matches the Hi-Lo index (take at TC \u2265 +3; TC now ${signed(ctx.trueCount, 1)}).`);
+  else grade(false, `Basic strategy says ${insuranceAdvice(basic, even)}. ${insuranceReason(basic, even, g.rules)}`);
   g.resolveInsurance(take);
   settleIfDone();
   render();
+}
+
+const insuranceAdvice = (take, even) => (even ? (take ? 'Take even money' : 'No thanks (keep the blackjack)') : (take ? 'Take insurance' : 'No insurance'));
+function insuranceReason(take, even, rules) {
+  const payout = rules.bjPayout === 1.5 ? '3:2' : rules.bjPayout === 1.2 ? '6:5' : `${rules.bjPayout}:1`;
+  if (!even) return 'Insurance is a side bet with a house edge; basic strategy never takes it.';
+  return take
+    ? `At ${payout}, even money (1:1 now) is worth more on average than keeping the blackjack.`
+    : `At ${payout}, keeping the blackjack is worth more on average than even money (1:1).`;
 }
 
 function settleIfDone() {
@@ -196,12 +210,16 @@ function insuranceSummary(r) {
   const ins = r.insurance;
   if (!ins?.offered) return '';
   if (r.phase === 'insurance') return '';
-  const name = isEvenMoneyRound(r) ? 'Even money taken: insurance' : 'Insurance';
+  if (ins.taken && ins.evenMoney) return `Even money taken: paid ${signedMoney(r.initialBet)} (1:1), whatever the dealer held.`;
   if (!ins.taken) return `${isEvenMoneyRound(r) ? 'Even money' : 'Insurance'} declined.`;
-  if (ins.net > 0) return `${name} won ${signedMoney(ins.net)} (dealer blackjack, paid 2:1).`;
-  return `${name} lost ${money(-ins.net)} (no dealer blackjack)${r.phase === 'done' ? '.' : '. Play on.'}`;
+  if (ins.net > 0) return `Insurance won ${signedMoney(ins.net)} (dealer blackjack, paid 2:1).`;
+  return `Insurance lost ${money(-ins.net)} (no dealer blackjack)${r.phase === 'done' ? '.' : '. Play on.'}`;
 }
-function isEvenMoneyRound(r) { return isBlackjack(r.hands[0].cards) && state.game.rules.bjPayout === 1.5 && r.hands.length === 1; }
+/** Player blackjack facing an Ace: the insurance offer is "even money" (pays 1:1 at any blackjack payout). */
+function isEvenMoneyRound(r) {
+  if (r.insurance?.evenMoney) return true;
+  return r.hands.length === 1 && !r.hands[0].fromSplit && isBlackjack(r.hands[0].cards);
+}
 
 function render() {
   const g = state.game;
@@ -253,12 +271,12 @@ function render() {
   if (insPhase) {
     const even = isEvenMoneyRound(r);
     const afford = canAffordInsurance();
-    $('#insYes').firstChild.textContent = even ? 'Even money ' : `Insurance (costs ${money(insuranceCost())}) `;
+    $('#insYes').firstChild.textContent = even ? `Even money (+${money(r.initialBet)}) ` : `Insurance (costs ${money(insuranceCost())}) `;
     $('#insNo').firstChild.textContent = even ? 'No thanks ' : 'No insurance ';
     $('#insYes').disabled = state.busy || !afford;
     $('#insNo').disabled = state.busy;
     $('#insReason').textContent = afford
-      ? (even ? 'Even money is insurance on your blackjack: a guaranteed +1× your bet instead of 3:2 that pushes against a dealer blackjack.' : 'Insurance is a side bet that pays 2:1 if the dealer has blackjack.')
+      ? (even ? 'Even money pays 1:1 on your blackjack now, whatever the dealer holds. Declining keeps the blackjack payout, which pushes if the dealer has blackjack.' : 'Insurance is a side bet that pays 2:1 if the dealer has blackjack.')
       : `Not enough play money for insurance (${money(insuranceCost())} on top of your ${money(r.initialBet)} bet). You can only decline.`;
   }
 
@@ -275,10 +293,12 @@ function render() {
     const ctx = strategyContext();
     let text;
     if (insPhase) {
-      text = 'Hint: basic strategy says No insurance. Insurance is a side bet with a house edge; basic strategy never takes it.';
+      const even = isEvenMoneyRound(r);
+      const basic = insuranceDecision('basic', ctx);
+      text = `Hint: basic strategy says ${insuranceAdvice(basic, even)}. ${insuranceReason(basic, even, g.rules)}`;
       if (hiloCoach()) {
         const take = insuranceDecision('hilo', ctx);
-        text += ` Hi-Lo index: take insurance at TC ≥ +3; TC now ${signed(ctx.trueCount, 1)}, so ${take ? 'take it' : 'decline'}.`;
+        text += ` Hi-Lo index: take insurance at TC \u2265 +3; TC now ${signed(ctx.trueCount, 1)}, so ${take ? 'take it' : 'decline'}.`;
       }
     } else {
       const basic = basicStrategy(ctx);

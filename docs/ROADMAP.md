@@ -33,7 +33,8 @@ Spec and acceptance criteria: [`docs/specs/v0.2-first-draft.md`](specs/v0.2-firs
 | True-count conversion drill and deviation (index) drill in Train | Next skill after the running count, reusing the Train tab | `frontend-developer`, `blackjack-math-expert` |
 | Basic-strategy flashcard drill (hand + upcard → action, weak spots tracked) | Fastest win for learners | `frontend-developer`, `blackjack-math-expert` |
 | Risk of ruin and bankroll-requirement output | Completes the quant stats set started with N0 | `game-engine-developer`, `blackjack-math-expert` |
-| Index plays for KO and Omega II (published indices) | Makes the system comparison fair | `blackjack-math-expert`, `game-engine-developer` |
+| Index plays for KO and Omega II (published indices) | v0.2 approximates them by scaling the Hi-Lo indices | `blackjack-math-expert`, `game-engine-developer` |
+| Fair counting-system comparison (equal risk, SCORE-style) | v0.2 average bets differ by system, so the edges can't be read as a ranking | `simulation-analyst`, `blackjack-math-expert` |
 | ENHC rule (European no hole card) | Common rule set, small engine change | `game-engine-developer`, `blackjack-math-expert` |
 | Per-rule-set strategy charts from an exact EV calculator | Coach stays correct on every preset | `blackjack-math-expert`, `game-engine-developer` |
 | Shareable experiment links (config + seed in the URL, no backend) | Reproducibility for quants, organic sharing | `frontend-developer` |
