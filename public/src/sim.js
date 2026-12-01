@@ -30,7 +30,10 @@ export function simulate({ rules, hands = 100000, play = 'basic', bet = 'flat', 
   let net = 0, wagered = 0, sumSq = 0, sumBetSq = 0, sumNetBet = 0, peak = 0, maxDrawdown = 0, wins = 0, losses = 0;
   let insuranceOffered = 0, insuranceTaken = 0, insuranceNet = 0;
   const curveEvery = Math.max(1, Math.floor(hands / 200));
-  const curve = [0];
+  // [hand, profit] pairs: one point per interval plus that interval's lowest point (so the true low and the
+  // final result are always on the chart). At most ~400 points.
+  const curve = [[0, 0]];
+  let lowI = 0, lowNet = Infinity;
 
   for (let i = 1; i <= hands; i++) {
     if (game.needsShuffle()) { deck.shuffle(); counter.reset(rules.decks); }
@@ -55,7 +58,12 @@ export function simulate({ rules, hands = 100000, play = 'basic', bet = 'flat', 
     better.result(rn, units);
     if (net > peak) peak = net;
     if (peak - net > maxDrawdown) maxDrawdown = peak - net;
-    if (i % curveEvery === 0) curve.push(net);
+    if (net < lowNet) { lowNet = net; lowI = i; }
+    if (i % curveEvery === 0 || i === hands) {
+      if (lowNet < net && lowI < i) curve.push([lowI, lowNet]);
+      curve.push([i, net]);
+      lowNet = Infinity;
+    }
     if (onProgress && i % 20000 === 0) onProgress(i / hands);
   }
 
