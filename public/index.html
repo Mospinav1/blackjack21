@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blackjack Lab</title>
+  <meta name="description" content="Blackjack proof of concept: play with a strategy coach and card-count trainer, or simulate strategies." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>Blackjack Lab <span class="tag">proof of concept</span></h1>
+    <nav class="tabs" role="tablist">
+      <button role="tab" class="tab active" data-tab="play" aria-selected="true">Play</button>
+      <button role="tab" class="tab" data-tab="sim" aria-selected="false">Simulate</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ================= PLAY ================= -->
+    <section id="tab-play" class="panel active">
+      <div class="settings">
+        <label>Table rules <select id="preset"></select></label>
+        <label>Deck source
+          <select id="deckSource">
+            <option value="api">deckofcardsapi.com</option>
+            <option value="local">Local shuffle (offline)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="showHints" /> Strategy hints</label>
+        <label class="check"><input type="checkbox" id="showCount" /> Show Hi-Lo count</label>
+      </div>
+      <p id="rulesLine" class="muted small"></p>
+
+      <div class="table">
+        <div class="area">
+          <div class="area-label">Dealer <span id="dealerTotal" class="total"></span></div>
+          <div id="dealerCards" class="cards"></div>
+        </div>
+        <div id="message" class="message" aria-live="polite">Place a bet and press Deal.</div>
+        <div class="area">
+          <div class="area-label">You</div>
+          <div id="playerHands" class="hands"></div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <label class="bet">Bet $ <input id="bet" type="number" min="1" step="1" value="10" /></label>
+        <button id="deal" class="primary">Deal <kbd>Space</kbd></button>
+        <button data-action="hit">Hit <kbd>H</kbd></button>
+        <button data-action="stand">Stand <kbd>S</kbd></button>
+        <button data-action="double">Double <kbd>D</kbd></button>
+        <button data-action="split">Split <kbd>P</kbd></button>
+        <button data-action="surrender">Surrender <kbd>R</kbd></button>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><span class="k">Bankroll</span><span id="bankroll" class="v">$1,000</span></div>
+        <div class="stat"><span class="k">Strategy accuracy</span><span id="accuracy" class="v">–</span></div>
+        <div class="stat count-only"><span class="k">Running count</span><span id="running" class="v">0</span></div>
+        <div class="stat count-only"><span class="k">True count</span><span id="trueCount" class="v">0.0</span></div>
+        <div class="stat"><span class="k">Cards left</span><span id="cardsLeft" class="v">–</span></div>
+      </div>
+      <p id="hint" class="hint" aria-live="polite"></p>
+      <p id="feedback" class="feedback" aria-live="polite"></p>
+      <p id="status" class="muted small"></p>
+      <button id="resetBankroll" class="link">Reset bankroll</button>
+    </section>
+
+    <!-- ================= SIMULATE ================= -->
+    <section id="tab-sim" class="panel">
+      <p class="muted">Runs the same rules engine against a seeded local shoe in a background thread.
+        Edge = profit ÷ total initial bets (negative = house wins).</p>
+      <form id="simForm" class="settings">
+        <label>Table rules <select id="simPreset"></select></label>
+        <label>Play strategy <select id="simPlay"></select></label>
+        <label>Bet strategy <select id="simBet"></select></label>
+        <label>Hands <input id="simHands" type="number" value="200000" min="1000" step="1000" /></label>
+        <label>Seed <input id="simSeed" type="number" value="42" /></label>
+        <div class="btn-row">
+          <button type="submit" class="primary">Run</button>
+          <button type="button" id="simSuite">Run comparison suite</button>
+          <button type="button" id="simClear" class="link">Clear</button>
+        </div>
+      </form>
+      <progress id="simProgress" max="1" value="0" hidden></progress>
+      <div class="table-wrap">
+        <table id="simResults">
+          <thead>
+            <tr>
+              <th>Rules</th><th>Play</th><th>Bet</th><th class="num">Hands</th>
+              <th class="num">Edge</th><th class="num">Avg bet</th><th class="num">SD/hand</th>
+              <th class="num">Max drawdown</th><th class="num">Time</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small">Tip: standard error of the edge ≈ SD ÷ √hands. At 200k hands that is about ±0.25%,
+        so small differences need more hands (try 2,000,000).</p>
+    </section>
+  </main>
+
+  <footer class="muted small">Cards &amp; shuffling by <a href="https://deckofcardsapi.com/">deckofcardsapi.com</a>.
+    Play money only. No real-money gambling.</footer>
+
+  <script type="module" src="src/ui.js"></script>
+</body>
+</html>

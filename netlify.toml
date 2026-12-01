@@ -1,0 +1,14 @@
+# Static site, no build step: Netlify serves /public as-is.
+[build]
+  publish = "public"
+  command = "node --test"   # tests act as the deploy gate
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Content-Security-Policy = "default-src 'self'; img-src 'self' https://deckofcardsapi.com data:; connect-src 'self' https://deckofcardsapi.com; script-src 'self'; style-src 'self'; worker-src 'self'"
