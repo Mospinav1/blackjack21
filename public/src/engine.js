@@ -1,4 +1,4 @@
-// Round state machine: deal → (peek) → player hands → dealer → settle.
+// Round state machine: deal → (insurance) → (peek) → player hands → dealer → settle.
 // Pure game logic: no DOM, no network. Used by both the UI and the simulator.
 
 import { cardValue } from './cards.js';
@@ -35,21 +35,56 @@ export class Game {
   startRound(bet) {
     if (this.round && this.round.phase !== 'done') throw new Error('Round already in progress');
     const p1 = this._draw(), up = this._draw(), p2 = this._draw(), hole = this._draw(false);
+    const offered = !!this.rules.insurance && up.rank === 'A';
     const r = (this.round = {
       hands: [newHand([p1, p2], bet)],
       active: 0,
       dealer: [up, hole],
       holeRevealed: false,
-      phase: 'player',
+      phase: offered ? 'insurance' : 'player',
       initialBet: bet,
+      insurance: { offered, taken: false, evenMoney: false, bet: 0, net: 0 },
       net: 0,
     });
-    // Dealer peeks (US rules). A dealer blackjack always shows A or 10 up, so this covers the peek.
+    // Insurance is decided BEFORE the dealer peeks; resolveInsurance() then continues with _peek().
+    if (!offered) this._peek();
+    return r;
+  }
+
+  /**
+   * Settle the insurance decision (phase 'insurance' only), then continue with the peek.
+   * Insurance costs initialBet/2 and pays 2:1 if the dealer has blackjack.
+   * With a player blackjack, taking it is EVEN MONEY: the round ends and nets exactly +1x the initial bet
+   * whatever the hole card and whatever bjPayout is (casinos pay even money 1:1, also at 6:5).
+   * Accounting: the hand settles normally (push / blackjack) and insurance.net = initialBet - hand.net,
+   * so at 3:2 this is identical to insuring (+2 x stake or -stake); at 6:5 the no-dealer-BJ case is -0.2x.
+   */
+  resolveInsurance(take) {
+    const r = this.round;
+    if (!r || r.phase !== 'insurance') throw new Error('No insurance decision pending');
+    const ins = r.insurance;
+    ins.taken = !!take;
+    if (ins.taken) {
+      ins.bet = r.initialBet / 2;
+      ins.evenMoney = isBlackjack(r.hands[0].cards);
+      if (!ins.evenMoney) ins.net = isBlackjack(r.dealer) ? 2 * ins.bet : -ins.bet;
+    }
+    r.phase = 'player';
+    this._peek(); // a player blackjack always ends the round here
+    if (ins.evenMoney) {
+      ins.net = r.initialBet - r.hands[0].net;
+      r.net = r.initialBet;
+    }
+    return r;
+  }
+
+  // Dealer peeks (US rules). A dealer blackjack always shows A or 10 up, so this covers the peek.
+  _peek() {
+    const r = this.round;
     if (isBlackjack(r.dealer) || isBlackjack(r.hands[0].cards)) {
       r.hands[0].done = true;
       this._finish(false);
     }
-    return r;
   }
 
   get hand() { return this.round?.hands[this.round.active]; }
@@ -68,9 +103,9 @@ export class Game {
     return actions;
   }
 
-  /** Everything a strategy needs to decide. */
+  /** Everything a strategy needs to decide (also valid in the 'insurance' phase, with legal = []). */
   context(extra = {}) {
-    return { cards: this.hand.cards, up: this.upcard, legal: this.legalActions(), rules: this.rules, ...extra };
+    return { cards: this.hand.cards, up: this.upcard, legal: this.legalActions(), rules: this.rules, phase: this.round.phase, ...extra };
   }
 
   act(action) {
@@ -138,7 +173,7 @@ export class Game {
 
     const d = handTotal(r.dealer).total;
     const dealerBJ = isBlackjack(r.dealer);
-    r.net = 0;
+    r.net = r.insurance.net;
     for (const h of r.hands) {
       const p = handTotal(h.cards).total;
       const playerBJ = !h.fromSplit && isBlackjack(h.cards);

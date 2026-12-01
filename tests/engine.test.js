@@ -38,11 +38,11 @@ test('6:5 payout', () => {
   assert.equal(r.net, 12);
 });
 
-test('dealer blackjack beats player 20, pushes player blackjack', () => {
-  let r = game(['KS', 'AH', 'QD', 'KC']).startRound(10);
+test('dealer blackjack beats player 20, pushes player blackjack (insurance off)', () => {
+  let r = game(['KS', 'AH', 'QD', 'KC'], { insurance: false }).startRound(10);
   assert.equal(r.hands[0].result, 'dealer blackjack');
   assert.equal(r.net, -10);
-  r = game(['AS', 'AH', 'QD', 'KC']).startRound(10);
+  r = game(['AS', 'AH', 'QD', 'KC'], { insurance: false }).startRound(10);
   assert.equal(r.hands[0].result, 'push');
 });
 
@@ -94,11 +94,11 @@ test('late surrender returns half the bet', () => {
 });
 
 test('dealer H17 vs S17', () => {
-  // dealer A,6 = soft 17; next card 2
-  const s17 = game(['KS', 'AH', '8D', '6C', '2C']);
+  // dealer A,6 = soft 17; next card 2 (insurance off so the round goes straight to the player)
+  const s17 = game(['KS', 'AH', '8D', '6C', '2C'], { insurance: false });
   s17.startRound(10); s17.act('stand');
   assert.equal(s17.round.dealer.length, 2);
-  const h17 = game(['KS', 'AH', '8D', '6C', '2C'], { h17: true });
+  const h17 = game(['KS', 'AH', '8D', '6C', '2C'], { h17: true, insurance: false });
   h17.startRound(10); h17.act('stand');
   assert.equal(h17.round.dealer.length, 3);
   assert.equal(h17.round.hands[0].result, 'lose'); // 18 vs 19
@@ -120,4 +120,158 @@ test('local deck: full shoe composition and seeded reproducibility', () => {
   for (const c of ca) counts[c] = (counts[c] ?? 0) + 1;
   assert.equal(Object.keys(counts).length, 52);
   assert.ok(Object.values(counts).every((n) => n === 6));
+});
+
+/* ---------------- Insurance / even money ---------------- */
+
+test('insurance is offered before the peek when the dealer shows an Ace', () => {
+  const g = game(['KS', 'AH', 'QD', 'KC']); // player 20, dealer A + K = blackjack
+  const r = g.startRound(10);
+  assert.equal(r.phase, 'insurance');
+  assert.equal(r.holeRevealed, false);
+  assert.deepEqual(r.insurance, { offered: true, taken: false, evenMoney: false, bet: 0, net: 0 });
+  assert.deepEqual(g.legalActions(), []);
+  assert.throws(() => g.act('stand'), /Illegal action/);
+  assert.throws(() => g.startRound(10), /in progress/);
+  assert.equal(g.context().phase, 'insurance');
+});
+
+test('insurance taken, dealer blackjack: 2:1 on half bet offsets the main loss', () => {
+  const g = game(['KS', 'AH', 'QD', 'KC']);
+  g.startRound(10);
+  const r = g.resolveInsurance(true);
+  assert.equal(r.phase, 'done');
+  assert.equal(r.hands[0].result, 'dealer blackjack');
+  assert.equal(r.hands[0].net, -10);
+  assert.deepEqual(r.insurance, { offered: true, taken: true, evenMoney: false, bet: 5, net: 10 });
+  assert.equal(r.net, 0);
+});
+
+test('insurance declined, dealer blackjack: lose the main bet only', () => {
+  const g = game(['KS', 'AH', 'QD', 'KC']);
+  g.startRound(10);
+  const r = g.resolveInsurance(false);
+  assert.equal(r.phase, 'done');
+  assert.deepEqual(r.insurance, { offered: true, taken: false, evenMoney: false, bet: 0, net: 0 });
+  assert.equal(r.net, -10);
+});
+
+test('insurance taken, no dealer blackjack: insurance lost, play continues', () => {
+  const g = game(['KS', 'AH', 'QD', '7C']); // player 20 vs dealer A,7 = soft 18
+  g.startRound(10);
+  const r = g.resolveInsurance(true);
+  assert.equal(r.phase, 'player');
+  assert.equal(r.holeRevealed, false);
+  assert.ok(g.legalActions().includes('stand'));
+  g.act('stand');
+  assert.equal(r.hands[0].result, 'win');
+  assert.deepEqual(r.insurance, { offered: true, taken: true, evenMoney: false, bet: 5, net: -5 });
+  assert.equal(r.net, 5); // +10 - 5
+});
+
+test('insurance declined, no dealer blackjack: identical to insurance off', () => {
+  const on = game(['KS', 'AH', 'QD', '7C', '5C']);
+  on.startRound(10);
+  on.resolveInsurance(false);
+  on.act('stand');
+  const off = game(['KS', 'AH', 'QD', '7C', '5C'], { insurance: false });
+  assert.equal(off.startRound(10).phase, 'player');
+  off.act('stand');
+  assert.equal(on.round.net, 10);
+  assert.equal(off.round.net, on.round.net);
+  assert.deepEqual(off.round.insurance, { offered: false, taken: false, evenMoney: false, bet: 0, net: 0 });
+});
+
+test('even money: insurance with a player blackjack nets exactly +1x bet either way (3:2)', () => {
+  // dealer has blackjack: main hand pushes (0), insurance pays +10
+  let g = game(['AS', 'AH', 'KD', 'KC']);
+  g.startRound(10);
+  let r = g.resolveInsurance(true);
+  assert.equal(r.hands[0].result, 'push');
+  assert.equal(r.net, 10);
+  // dealer has no blackjack: blackjack pays +15, insurance loses 5
+  g = game(['AS', 'AH', 'KD', '9C']);
+  g.startRound(10);
+  r = g.resolveInsurance(true);
+  assert.equal(r.phase, 'done');
+  assert.equal(r.hands[0].result, 'blackjack');
+  assert.equal(r.net, 10);
+  // declining: +15 or 0
+  g = game(['AS', 'AH', 'KD', '9C']);
+  g.startRound(10);
+  assert.equal(g.resolveInsurance(false).net, 15);
+  g = game(['AS', 'AH', 'KD', 'KC']);
+  g.startRound(10);
+  assert.equal(g.resolveInsurance(false).net, 0);
+});
+
+test('even money pays exactly +1x at any payout (6:5 included); declining at 6:5 pays 1.2x or pushes', () => {
+  let g = game(['AS', 'AH', 'KD', '9C'], { bjPayout: 1.2 });
+  g.startRound(10);
+  let r = g.resolveInsurance(true);
+  assert.equal(r.phase, 'done');
+  assert.equal(r.net, 10);
+  assert.equal(r.hands[0].result, 'blackjack');
+  assert.equal(r.insurance.evenMoney, true);
+  assert.equal(r.insurance.net + r.hands[0].net, r.net); // decomposition stays consistent
+  g = game(['AS', 'AH', 'KD', 'KC'], { bjPayout: 1.2 });
+  g.startRound(10);
+  r = g.resolveInsurance(true);
+  assert.equal(r.net, 10);
+  assert.equal(r.hands[0].result, 'push');
+  g = game(['AS', 'AH', 'KD', '9C'], { bjPayout: 1.2 });
+  g.startRound(10);
+  assert.equal(g.resolveInsurance(false).net, 12);
+  // at 3:2 even money decomposes exactly like insurance: stake 5, -5 here
+  g = game(['AS', 'AH', 'KD', '9C']);
+  g.startRound(10);
+  r = g.resolveInsurance(true);
+  assert.deepEqual(r.insurance, { offered: true, taken: true, evenMoney: true, bet: 5, net: -5 });
+});
+
+test('insurance is based on the initial bet and still counts after a split', () => {
+  const g = game(['8S', 'AH', '8D', '9C', '2C', '3S', 'KH', 'KD']); // dealer A,9 = 20
+  g.startRound(10);
+  g.resolveInsurance(true);
+  g.act('split');
+  g.act('stand'); // 8,2 = 10 ... stand (legal)
+  g.act('stand'); // 8,3 = 11
+  const r = g.round;
+  assert.equal(r.hands.length, 2);
+  assert.equal(r.insurance.bet, 5);
+  assert.equal(r.net, -10 - 10 - 5);
+});
+
+test('insurance off with an Ace up, and non-Ace upcards, skip the insurance phase', () => {
+  let r = game(['KS', 'AH', 'QD', 'KC'], { insurance: false }).startRound(10);
+  assert.equal(r.phase, 'done');
+  assert.equal(r.insurance.offered, false);
+  assert.equal(r.net, -10);
+  r = game(['KS', '0H', 'QD', 'AC']).startRound(10); // ten up, dealer blackjack: no insurance offered
+  assert.equal(r.phase, 'done');
+  assert.equal(r.insurance.offered, false);
+  assert.equal(r.net, -10);
+  r = game(['KS', '9H', 'QD', '7C']).startRound(10);
+  assert.equal(r.phase, 'player');
+  assert.equal(r.insurance.offered, false);
+  // a rules object without the field (pre-v0.2 config) behaves as insurance off
+  const { insurance, ...legacy } = BASE_RULES;
+  r = new Game(legacy, new StackedDeck(['KS', 'AH', 'QD', 'KC'])).startRound(10);
+  assert.equal(r.phase, 'done');
+});
+
+test('resolveInsurance outside the insurance phase throws', () => {
+  const g = game(['KS', '9H', 'QD', '7C']);
+  assert.throws(() => g.resolveInsurance(true), /No insurance/);
+  g.startRound(10);
+  assert.throws(() => g.resolveInsurance(true), /No insurance/);
+});
+
+test('hole card is counted only after insurance and peek', () => {
+  const seen = [];
+  const g = new Game({ ...BASE_RULES }, new StackedDeck(['KS', 'AH', 'QD', 'KC']), { onCardSeen: (c) => seen.push(c.code) });
+  g.startRound(10);
+  assert.deepEqual(seen, ['KS', 'AH', 'QD']);
+  g.resolveInsurance(false);
+  assert.deepEqual(seen, ['KS', 'AH', 'QD', 'KC']);
 });

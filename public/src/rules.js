@@ -8,6 +8,7 @@ export const BASE_RULES = {
   surrender: true,     // late surrender
   maxHands: 4,         // max hands after splitting
   penetration: 0.75,   // fraction of shoe dealt before reshuffle
+  insurance: true,     // offer insurance / even money when the dealer shows an Ace (missing/false = off)
 };
 
 export const PRESETS = {
@@ -29,6 +30,7 @@ export function describeRules(r) {
     r.bjPayout === 1.5 ? 'BJ 3:2' : r.bjPayout === 1.2 ? 'BJ 6:5' : `BJ ${r.bjPayout}:1`,
     r.das ? 'DAS' : 'no DAS',
     r.surrender ? 'late surrender' : 'no surrender',
+    r.insurance ? 'insurance' : 'no insurance',
     `${Math.round(r.penetration * 100)}% pen.`,
   ].join(' · ');
 }
