@@ -127,7 +127,7 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await page.waitForFunction(() => !document.querySelector('#deal').disabled);
     }
   }
-  check(took, `[${vp.name}] insurance offered and taken (declined ${insuranceSeen}x in the first 15 rounds)`);
+  check(took, `[${vp.name}] insurance offered and taken (${insuranceSeen} prompt(s) in the first 15 rounds, answered per the hint)`);
 
   // Count system picker: KO shows key/pivot instead of a true count.
   await page.check('#showCount');
